@@ -1516,6 +1516,7 @@
 
     const CONFIG = {
   "slug": "keluarga-wijaya-anniversary",
+  "music": "musik/janji-suci.mp3",
   "coupleNames": "Wijaya & Layla",
   "monogram": "W & L",
   "anniversaryNumber": "IX",
@@ -1790,62 +1791,27 @@
     }
 
     /* =========================================================================
-       5. BUILT-IN WEB AUDIO API AMBIENT HARP / CHORD PROGRESSION
+       5. BACKSOUND MP3 (CONFIG.music)
        ========================================================================= */
-    let audioCtx = null;
-    let masterGain = null;
     let isAudioPlaying = false;
-    let ambientTimer = null;
     let userMuted = false;
     try { userMuted = localStorage.getItem("maison_muted") === "1"; } catch (e) {}
 
-    // Warm romantic ambient arpeggio chords (Cmaj9, Am9, Fmaj7, G6)
-    const AMBIENT_CHORDS = [
-      [261.63, 329.63, 392.00, 493.88, 587.33],
-      [220.00, 261.63, 329.63, 392.00, 493.88],
-      [174.61, 220.00, 261.63, 329.63, 440.00],
-      [196.00, 246.94, 293.66, 329.63, 392.00]
-    ];
-    let chordIdx = 0;
+    const BGM_VOL = 0.75;
+    const bgm = new Audio(CONFIG.music);
+    bgm.loop = true;
+    bgm.preload = "none";
+    bgm.volume = 0;
+    let fadeTimer = null;
 
-    function ensureAudio() {
-      const AudioC = window.AudioContext || window.webkitAudioContext;
-      if (!AudioC) return false;
-      if (!audioCtx) {
-        audioCtx = new AudioC();
-        masterGain = audioCtx.createGain();
-        masterGain.connect(audioCtx.destination);
-      }
-      return true;
-    }
-
-    function playAmbientChord() {
-      clearTimeout(ambientTimer);
-      if (!isAudioPlaying || document.hidden || !ensureAudio()) return;
-      if (audioCtx.state === "suspended") audioCtx.resume();
-
-      const chord = AMBIENT_CHORDS[chordIdx % AMBIENT_CHORDS.length];
-      chordIdx++;
-
-      let t = audioCtx.currentTime + 0.05;
-      chord.forEach((freq, i) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = i % 2 === 0 ? "sine" : "triangle";
-        osc.frequency.setValueAtTime(freq, t);
-
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(0.045, t + 0.12);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
-
-        osc.connect(gain);
-        gain.connect(masterGain);
-        osc.start(t);
-        osc.stop(t + 3.3);
-        t += 0.42;
-      });
-
-      ambientTimer = setTimeout(playAmbientChord, 3800);
+    function fadeTo(v, ms, done) {
+      clearInterval(fadeTimer);
+      const from = bgm.volume, t0 = performance.now();
+      fadeTimer = setInterval(() => {
+        const k = Math.min(1, (performance.now() - t0) / ms);
+        bgm.volume = from + (v - from) * k;
+        if (k >= 1) { clearInterval(fadeTimer); if (done) done(); }
+      }, 40);
     }
 
     function updateAudioUI() {
@@ -1857,12 +1823,13 @@
     }
 
     function stopAudioNow() {
-      clearTimeout(ambientTimer);
-      if (audioCtx && masterGain) {
-        masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
-        masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.04);
-        setTimeout(() => { if (!isAudioPlaying && audioCtx && audioCtx.state === "running") audioCtx.suspend(); }, 250);
-      }
+      fadeTo(0, 350, () => bgm.pause());
+    }
+
+    function startAudioNow() {
+      const pr = bgm.play();
+      if (pr && pr.catch) pr.catch(() => { isAudioPlaying = false; updateAudioUI(); });
+      fadeTo(BGM_VOL, 1800);
     }
 
     function toggleAudio(forcePlay = false) {
@@ -1875,34 +1842,20 @@
         try { localStorage.setItem("maison_muted", userMuted ? "1" : "0"); } catch (e) {}
       }
       updateAudioUI();
-
-      if (isAudioPlaying) {
-        if (!ensureAudio()) return;
-        masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
-        masterGain.gain.setValueAtTime(1, audioCtx.currentTime);
-        audioCtx.resume();
-        playAmbientChord();
-      } else {
-        stopAudioNow();
-      }
+      if (isAudioPlaying) startAudioNow(); else stopAudioNow();
     }
 
-    // Hentikan suara saat halaman disembunyikan, ditutup, atau pindah aplikasi
-    function pauseForBackground() {
-      clearTimeout(ambientTimer);
-      if (audioCtx && audioCtx.state === "running") audioCtx.suspend();
-    }
+    // Jeda saat halaman disembunyikan / pindah aplikasi, lanjut saat kembali
+    function pauseForBackground() { bgm.pause(); }
     function resumeFromBackground() {
-      if (isAudioPlaying && !document.hidden && audioCtx) {
-        audioCtx.resume();
-        masterGain.gain.setValueAtTime(1, audioCtx.currentTime);
-        playAmbientChord();
+      if (isAudioPlaying && !document.hidden) {
+        const pr = bgm.play();
+        if (pr && pr.catch) pr.catch(() => {});
       }
     }
     document.addEventListener("visibilitychange", () => (document.hidden ? pauseForBackground() : resumeFromBackground()));
     window.addEventListener("pagehide", pauseForBackground);
     window.addEventListener("pageshow", resumeFromBackground);
-    window.addEventListener("blur", () => { if (document.hidden) pauseForBackground(); });
 
     /* =========================================================================
        6. LIVE TIME TOGETHER COUNTER
